@@ -73,7 +73,8 @@ A run is flagged as under-resolved (a warning, and `"under_resolved": true` in `
 | `heat_cond-config.yaml` | All adjustable parameters |
 | `heat_cond-env-cpu.yaml` | micromamba/conda environment for the CPU |
 | `heat_cond-env-gpu.yaml` | the same plus CuPy, for an NVIDIA GPU |
-| `run_heat.sh` | Submits the pipeline as a Slurm job (see [Running on a Slurm cluster](#running-on-a-slurm-cluster)) |
+| `run_heat_cpu.sh`, `run_heat_gpu.sh` | Slurm job scripts for the CPU and the GPU (see [Running on a Slurm cluster](#running-on-a-slurm-cluster)) |
+| `submit.sh` | Optional: checks a run and submits the job script that matches the config's `device` |
 
 ## Setup
 
@@ -134,77 +135,110 @@ Untracked files appear in `git_info.txt` only by name, so commit before measurem
 
 ## Running on a Slurm cluster
 
-On a cluster, submit the pipeline with `run_heat.sh`. Run it with `bash`, not `sbatch`; it submits itself:
+### Overview
 
-```bash
-bash run_heat.sh                          # parameters from heat_cond-config.yaml
-bash run_heat.sh --n 128 --seed 3         # options are passed on to heat_conduction_2d.py
-bash run_heat.sh --config my-config.yaml
+Three scripts take part. The two job scripts are plain Slurm scripts; `submit.sh` is an optional helper that submits them:
+
+```
+bash submit.sh ──> reads the config ──> sbatch run_heat_cpu.sh  (device: cpu)
+                   checks it            sbatch run_heat_gpu.sh  (device: gpu or auto)
+                                                │
+                                                ▼  on a compute node
+                                        heat_conduction_2d.py ──> out_<jobid>/
 ```
 
-The script works from any directory. Relative paths given with `--config` or `--outdir` are relative to the directory of `run_heat.sh`, not to the directory you run it from. It needs the micromamba environments from [Setup](#setup), with `micromamba shell init` done: the CPU environment always (it is used to read the config before submitting), and the GPU environment for GPU jobs.
+| Script | What it is | Partition (RWTH CLAIX) | Requests | Environment |
+|---|---|---|---|---|
+| `run_heat_cpu.sh` | Job script, runs with `--device cpu` | `c23ms` | 4 cores, 8 GB, 30 min | `heat_cond-cpu` |
+| `run_heat_gpu.sh` | Job script, runs with `--device gpu` | `c23g` | 4 cores, one GPU, 8 GB, 30 min | `heat_cond-gpu` |
+| `submit.sh` | Optional helper: checks the run and submits the matching job script | – | – | `heat_cond-cpu` |
 
-### How it works
+There are two ways to submit a run: with `submit.sh` or with `sbatch` directly. Both run the same job scripts and give the same results.
 
-1. **On the login node**, the script reads `device` from the config, using the config loader of `heat_conduction_2d.py`. An invalid config is reported here, before the job is submitted. The script then submits itself with `sbatch`, requesting a GPU when `device` is `gpu` or `auto`:
+### Before the first run
 
-   | `device` | The job requests | Environment | The solver then uses |
-   |---|---|---|---|
-   | `cpu` | a node in `CPU_PARTITION`, no GPU | `heat_cond-cpu` | the CPU |
-   | `gpu` | one GPU (`--gres=gpu:1`) in `GPU_PARTITION` | `heat_cond-gpu` | the GPU, or stops with an error |
-   | `auto` | one GPU (`--gres=gpu:1`) in `GPU_PARTITION` | `heat_cond-gpu` | the GPU, or the CPU with a warning |
+1. Create the environments from [Setup](#setup) on the cluster: `heat_cond-cpu` (always needed) and `heat_cond-gpu` (for GPU runs).
+2. Run `micromamba shell init` once, so that micromamba is found.
+3. `cd` into this folder. All commands below are run from here.
 
-   If the needed environment doesn't exist, the script stops before submitting.
+### Way 1: `submit.sh`
 
-   `CPU_PARTITION` and `GPU_PARTITION` are set at the top of `run_heat.sh`. A GPU job runs entirely on a node in `GPU_PARTITION`: only the CG solve runs on the GPU, while assembly, data transfers, plotting and file output run on that node's own CPU. `CPU_PARTITION` doesn't apply to GPU jobs.
+Set `device` and the other parameters in the config, then:
 
-   CPU and GPU partitions can have different CPUs. On RWTH CLAIX, `c23ms` and `c23g` nodes have the same Intel Xeon CPU.
+```bash
+bash submit.sh                                    # uses heat_cond-config.yaml
+bash submit.sh --config exp1.yaml                 # another config file
+bash submit.sh --n 128 --seed 3                   # override single values
+SBATCH_OPTS="--time=02:00:00" bash submit.sh      # extra options for sbatch
+```
 
-2. **On the compute node**, it runs `heat_conduction_2d.py`, which reads the same config, picks the device and records it in `run_record.json`. `OMP_NUM_THREADS` is set to the number of allocated cores.
+What it does, in order:
 
-The device is set only in the config, so `run_heat.sh` does not accept `--device`. The script submits with `--export=ALL`, so the job finds micromamba even on clusters whose `sbatch` defaults to `--export=NONE` (for example RWTH CLAIX).
+1. Reads `device` from the config and checks the whole config. An invalid config stops here, before the job waits in the queue.
+2. Picks the job script: `device: cpu` → `run_heat_cpu.sh`, `device: gpu` or `auto` → `run_heat_gpu.sh`.
+3. Checks that the job script's environment exists.
+4. Copies the config to `submitted/`. The job reads this copy, so you can edit the config right after submitting without affecting the waiting job.
+5. Submits with `sbatch --export=ALL`.
 
-### Output
+The device is set only in the config, so `--device` is not accepted. Relative paths given with `--config` or `--outdir` are relative to this folder.
 
-Each job writes to `out_<jobid>/` in the directory of `run_heat.sh` (an `--outdir` option overrides the folder):
+### Way 2: `sbatch` directly
 
-| File | Content |
+```bash
+sbatch --export=ALL run_heat_cpu.sh                       # CPU
+sbatch --export=ALL run_heat_gpu.sh                       # GPU
+sbatch --export=ALL run_heat_cpu.sh --n 128 --seed 3      # options after the script go to heat_conduction_2d.py
+sbatch --export=ALL --time=02:00:00 run_heat_cpu.sh       # options before the script go to sbatch
+```
+
+- **The script you pick sets the device**, overriding `device` in the config.
+- **`--export=ALL` is needed on clusters whose `sbatch` defaults to `--export=NONE`,** such as RWTH CLAIX. Without it, the job fails with `micromamba: command not found`. On other clusters it can be left out.
+- **The job reads the config when it starts, not when it is submitted.** Don't edit the config while jobs submitted this way are waiting, or use a separate config file per experiment.
+
+### After submitting
+
+| To | Run |
 |---|---|
-| `heat2d_<jobid>.out` | The job log (output and errors) |
-| the other files | The pipeline outputs and the run record from [Usage](#usage) |
+| See your waiting and running jobs | `squeue -u $USER` |
+| Follow the output of a running job | `tail -f heat2d-cpu_<jobid>.out` (or `heat2d-gpu_...`) |
+| See the state and run time of a finished job | `sacct -j <jobid> -X -o JobID,State,Elapsed` |
+| Cancel a job | `scancel <jobid>` |
 
-While the job runs, the log is in the directory of `run_heat.sh`, because Slurm creates it before the output folder exists. It is moved into the output folder when the job ends, also after a failure. If the job is stopped at its time limit, cancelled with `scancel`, or fails before the output folder was created, the log may stay in the directory of `run_heat.sh`.
+Each job writes its results to `out_<jobid>/` (an `--outdir` option overrides the folder): the pipeline outputs, `run_record.json`, and the provenance files `config.yaml`, `git_info.txt` and `git_diff.patch` (see [Usage](#usage)). The job log, `heat2d-cpu_<jobid>.out` or `heat2d-gpu_<jobid>.out`, stays in this folder.
 
-Follow a running job with `tail -f heat2d_<jobid>.out`, and check the queue with `squeue -u $USER`.
+Clean up from time to time, when no jobs are waiting: the config copies in `submitted/` are not deleted automatically.
 
-When a job is submitted, Slurm keeps a copy of `run_heat.sh`, and `run_heat.sh` copies the config to `submitted/`; the job reads that copy. Editing either file therefore doesn't affect waiting jobs. `heat_conduction_2d.py` and the environment are read when the job starts: don't change them while jobs are waiting.
+`heat_conduction_2d.py` and the environments are used when a job starts: don't change them while jobs are waiting, with either way of submitting.
 
-After a successful run, the copy in `submitted/` is deleted (the output folder has `config.yaml`). Copies from failed or cancelled jobs stay; delete them when no jobs are waiting or running.
+### CPU and GPU jobs
 
-### Resources
+A GPU job runs entirely on a GPU node: only the CG solve runs on the GPU, while assembly, plotting and file output run on that node's CPU. On RWTH CLAIX, `c23ms` and `c23g` nodes have the same Intel Xeon CPU, so `cpu_model` in `run_record.json` is the same for CPU and GPU runs. A GPU job always requests exactly one GPU, because the solver uses only one.
 
-The defaults (4 cores, 8 GB memory, 30 minutes) are set in the `#SBATCH` lines of `run_heat.sh`. They are enough for the default $n = 300$. For larger $n$, raise the time limit and memory, and `solver.max_iterations` in the config (CG needs roughly $4n$ iterations). For example, $n = 3000$ takes about 30 minutes on the CPU. To change the resources for one run, use Slurm's environment variables:
+### Resources and partitions
+
+The defaults (4 cores, 8 GB memory, 30 minutes) are in the `#SBATCH` lines of the job scripts. They are enough for the default $n = 300$. For larger $n$, raise the time limit and memory, and `solver.max_iterations` in the config (CG needs roughly $4n$ iterations). For example, $n = 3000$ takes about 30 minutes on the CPU.
+
+Options given to `sbatch` override the `#SBATCH` lines for one run:
 
 ```bash
-SBATCH_TIMELIMIT=02:00:00 bash run_heat.sh --n 3000
-SBATCH_MEM_PER_NODE=32G bash run_heat.sh --n 5000
+SBATCH_OPTS="--time=02:00:00 --mem=16G" bash submit.sh --n 3000
+sbatch --export=ALL --time=02:00:00 --mem=16G run_heat_cpu.sh --n 3000
 ```
 
-To use another partition for one run, set `CPU_PARTITION` or `GPU_PARTITION`. For example, a quick test on the short-job partition `devel` of RWTH CLAIX (1 hour limit; jobs there can share cores, so don't use it for measurements):
+For a quick test, use RWTH CLAIX's short-job partition `devel` (1 hour limit). Jobs there can share cores with other jobs, so don't use it for measurements:
 
 ```bash
-CPU_PARTITION=devel bash run_heat.sh --n 128
+SBATCH_OPTS="--partition=devel" bash submit.sh --n 128
+sbatch --export=ALL --partition=devel run_heat_cpu.sh --n 128
 ```
-
-Slurm's own `SBATCH_PARTITION` has no effect, because `run_heat.sh` always passes the partition.
 
 ### On another cluster
 
 Partitions, accounts and limits differ between clusters. Check these before the first run:
 
-- **`CPU_PARTITION` and `GPU_PARTITION`** at the top of `run_heat.sh` (set for RWTH CLAIX): set them to the cluster's partitions (`sinfo -s` lists them). An empty `CPU_PARTITION` uses the cluster's default partition. Leave `GPU_PARTITION` empty if `--gres=gpu:1` alone gets a GPU node.
-- **Account:** if the cluster requires one, use `SBATCH_ACCOUNT=<project> bash run_heat.sh`.
-- **GPU request:** some clusters expect `--gpus=1` or a GPU type such as `--gres=gpu:a100:1`. If so, change the `--gres` option in `run_heat.sh`.
+- **Partitions:** change the `--partition` lines in the job scripts to the cluster's partitions (`sinfo -s` lists them), or remove them to use the default partition.
+- **Account:** if the cluster requires one, add `--account=<project>` to the `sbatch` options.
+- **GPU request:** some clusters expect `--gpus=1` or a GPU type such as `--gres=gpu:a100:1`. If so, change the `--gres` line in `run_heat_gpu.sh`.
 
 ## Configuration
 
