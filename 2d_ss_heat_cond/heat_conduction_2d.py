@@ -25,6 +25,7 @@ import argparse
 import inspect
 import json
 import math
+import platform
 import subprocess
 import sys
 import time
@@ -205,6 +206,22 @@ def get_backend(device):
     return np, sp.csr_matrix, cg, np.asarray, "cpu"
 
 
+def cpu_model():
+    """Return the CPU model name (Linux, macOS, Windows), or "unknown"."""
+    try:
+        if sys.platform.startswith("linux"):
+            with open("/proc/cpuinfo") as fh:
+                for line in fh:
+                    if line.startswith("model name"):
+                        return line.split(":", 1)[1].strip()
+        elif sys.platform == "darwin":
+            return subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return platform.processor() or "unknown"
+
+
 def conjugate_gradient(cg, A, b, xp, tol, maxiter):
     """Solve Ax = b from x0 = 0 with the library CG (SciPy on CPU, CuPy on GPU).
 
@@ -273,6 +290,7 @@ def solve(cfg):
         "tolerance": tol,
         "max_iterations": maxiter,
         "device": dev_name,
+        "cpu_model": cpu_model(),
         "N": b_cpu.size,
         "solve_time_s": elapsed,
     }
