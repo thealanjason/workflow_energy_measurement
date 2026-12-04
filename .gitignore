@@ -5,3 +5,6 @@ __pycache__/
 temperature_map.png
 run_record.json
 out/
+out_*/
+heat2d_*.out
+submitted/
