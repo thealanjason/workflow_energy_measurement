@@ -6,7 +6,7 @@ run:
   n: 300                # interior grid points per dimension (N = n^2 unknowns, h = 1/(n+1))
   seed: 0               # seed for numpy.random.default_rng (>= 0; null = random, recorded in run_record.json)
   outdir: out           # output directory (relative to where you run the script)
-  device: auto          # auto (GPU if available, else CPU) | gpu | cpu
+  device: cpu          # auto (GPU if available, else CPU) | gpu | cpu
 
 # c(x,y) = base + A_c * sin(pi*k_x*x + phi_x) * sin(pi*k_y*y + phi_y)
 # base - max|amplitude_range| must be > 0, so that c > 0 and A stays positive definite.
