@@ -207,11 +207,16 @@ def get_backend(device):
 def conjugate_gradient(cg, A, b, xp, tol, maxiter):
     """Solve Ax = b from x0 = 0 with the library CG (SciPy on CPU, CuPy on GPU).
 
-    Returns (x, iterations, true relative residual ||b - Ax|| / ||b||).
+    CG stops on its recursively updated residual, which drifts from the true residual
+    ||b - Ax|| through rounding on long runs. If the true residual is still above tol when
+    CG stops, CG is restarted from the current x (which recomputes the residual exactly),
+    until the true residual is below tol or maxiter iterations are used in total.
+
+    Returns (x, iterations, restarts, true relative residual ||b - Ax|| / ||b||).
     """
     b_norm = float(xp.linalg.norm(b))
     if b_norm == 0.0:  # no sources: x = 0 is exact (CuPy's CG would divide 0/0 here)
-        return xp.zeros_like(b), 0, 0.0
+        return xp.zeros_like(b), 0, 0, 0.0
 
     iterations = 0
 
@@ -221,12 +226,20 @@ def conjugate_gradient(cg, A, b, xp, tol, maxiter):
 
     # Newer SciPy names the relative tolerance `rtol`, older SciPy and CuPy call it `tol`.
     tol_kw = "rtol" if "rtol" in inspect.signature(cg).parameters else "tol"
-    # atol=0: stop only on the relative criterion ||r|| <= tol * ||b||
-    x, _info = cg(A, b, x0=xp.zeros_like(b), maxiter=maxiter, atol=0.0,
-                  callback=count, **{tol_kw: tol})
 
-    rel_res = float(xp.linalg.norm(b - A @ x)) / b_norm  # true residual, not the recursive one
-    return x, iterations, rel_res
+    x = xp.zeros_like(b)
+    restarts = -1
+    while True:
+        restarts += 1
+        before = iterations
+        # atol=0: stop only on the relative criterion ||r|| <= tol * ||b||
+        x, _info = cg(A, b, x0=x, maxiter=maxiter - iterations, atol=0.0,
+                      callback=count, **{tol_kw: tol})
+        rel_res = float(xp.linalg.norm(b - A @ x)) / b_norm  # true residual
+        # Stop when converged, when the iteration budget is used up, or when a pass made
+        # no progress (CG already saw its residual below tol, so a restart would not help).
+        if rel_res < tol or iterations >= maxiter or iterations == before:
+            return x, iterations, restarts, rel_res
 
 
 def solve(cfg):
@@ -241,7 +254,7 @@ def solve(cfg):
     A, b = csr_matrix(A_cpu), xp.asarray(b_cpu)  # host -> device (no-op on CPU)
 
     t0 = time.perf_counter()
-    x, iters, rel_res = conjugate_gradient(cg, A, b, xp, tol, maxiter)
+    x, iters, restarts, rel_res = conjugate_gradient(cg, A, b, xp, tol, maxiter)
     if xp is not np:
         xp.cuda.Stream.null.synchronize()
     elapsed = time.perf_counter() - t0
@@ -254,6 +267,7 @@ def solve(cfg):
         "under_resolved": is_under_resolved(n, cfg["sources"]["sigma"]),
         "converged": converged,
         "iterations": iters,
+        "restarts": restarts,
         "final_relative_residual": rel_res,
         "tolerance": tol,
         "max_iterations": maxiter,
@@ -265,6 +279,9 @@ def solve(cfg):
         json.dump(record, fh, indent=2)
 
     x_path = outdir / "x.npy"
+    if restarts:
+        print(f"[solve] CG restarted {restarts} time(s): its own residual estimate had drifted "
+              f"below the tolerance before the true residual reached it.")
     if converged:
         np.save(x_path, to_host(x))  # device -> host
         print(f"[solve] converged on {dev_name} in {iters} iterations ({elapsed:.3f} s), "
