@@ -20,7 +20,7 @@ dissipation:
 sources:
   count: 5                      # M, number of Gaussian sources/sinks
   sigma: 0.1                    # Gaussian width
-  strength_range: [-10.0, 10.0] # q_m ~ U(lo, hi)   (q > 0 source, q < 0 sink)
+  strength_range: [0, 10.0]     # q_m ~ U(lo, hi)
   position_range: [0.15, 0.85]  # x_m, y_m ~ U(lo, hi)
 
 solver:
