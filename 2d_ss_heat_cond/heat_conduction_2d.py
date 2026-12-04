@@ -40,14 +40,23 @@ DEVICES = ("auto", "gpu", "cpu")
 RANGE_KEYS = [("dissipation", "amplitude_range"), ("dissipation", "frequency_range"),
               ("dissipation", "phase_range_pi"), ("sources", "strength_range"),
               ("sources", "position_range")]
+# Random parameters: (section, name, key of the value used when <name>_random is false)
+RANDOM_PARAMS = [("dissipation", "amplitude", "amplitude_fixed"),
+                 ("dissipation", "frequency", "frequency_fixed"),
+                 ("dissipation", "phase", "phase_fixed_pi"),
+                 ("sources", "strength", "strength_fixed"),
+                 ("sources", "position", "position_fixed")]
 # Numeric config entries and their type. PyYAML reads e.g. `1e-8` as a string, so these
 # are converted explicitly when the config is loaded.
 INT_KEYS = [("run", "n"), ("run", "seed"), ("sources", "count"),
-            ("solver", "max_iterations"), ("plot", "dpi"), ("dissipation", "frequency_range")]
+            ("solver", "max_iterations"), ("plot", "dpi"), ("dissipation", "frequency_range"),
+            ("dissipation", "frequency_fixed")]
 FLOAT_KEYS = [("dissipation", "base"), ("dissipation", "amplitude_range"),
               ("dissipation", "phase_range_pi"), ("sources", "sigma"),
               ("sources", "strength_range"), ("sources", "position_range"),
-              ("solver", "tolerance")]
+              ("solver", "tolerance"), ("dissipation", "amplitude_fixed"),
+              ("dissipation", "phase_fixed_pi"), ("sources", "strength_fixed"),
+              ("sources", "position_fixed")]
 
 
 def warn(msg):
@@ -67,6 +76,8 @@ def load_config(path, overrides):
         cfg = yaml.safe_load(fh)
     cfg["run"].update({k: v for k, v in overrides.items() if v is not None})
     cfg["run"]["outdir"] = Path(cfg["run"]["outdir"])
+    for sec, name, _ in RANDOM_PARAMS:
+        cfg[sec].setdefault(f"{name}_random", True)  # configs without the flag: random
     convert_numbers(cfg)
     validate_config(cfg)
     if cfg["run"]["seed"] is None:
@@ -93,10 +104,14 @@ def to_number(value, kind, name):
 def convert_numbers(cfg):
     for kind, keys in ((int, INT_KEYS), (float, FLOAT_KEYS)):
         for sec, key in keys:
+            if key not in cfg[sec]:
+                continue  # *_fixed values are only needed when the parameter isn't random
             value, name = cfg[sec][key], f"{sec}.{key}"
             if key == "seed" and value is None:
                 continue  # seed: null -> a random seed is drawn in load_config
-            if isinstance(value, list):
+            if key == "position_fixed":  # list of [x, y] pairs
+                cfg[sec][key] = [[to_number(v, kind, name) for v in pair] for pair in value]
+            elif isinstance(value, list):
                 cfg[sec][key] = [to_number(v, kind, name) for v in value]
             else:
                 cfg[sec][key] = to_number(value, kind, name)
@@ -114,7 +129,19 @@ def validate_config(cfg):
     for sec, key in RANGE_KEYS:
         r = cfg[sec][key]
         check(len(r) == 2 and r[0] <= r[1], f"{sec}.{key} must be [lo, hi] with lo <= hi")
-    check(dis["base"] - max(abs(a) for a in dis["amplitude_range"]) > 0,
+    for sec, name, fixed in RANDOM_PARAMS:
+        check(isinstance(cfg[sec][f"{name}_random"], bool),
+              f"{sec}.{name}_random must be true or false")
+        check(cfg[sec][f"{name}_random"] or fixed in cfg[sec],
+              f"{sec}.{fixed} is needed when {sec}.{name}_random is false")
+    if not src["position_random"]:
+        pos = src["position_fixed"]
+        check(len(pos) == src["count"] and all(len(xy) == 2 for xy in pos),
+              "sources.position_fixed must have one [x, y] per source (sources.count)")
+        check(all(0 < v < 1 for xy in pos for v in xy),
+              "sources.position_fixed values must be inside (0, 1)")
+    amplitudes = dis["amplitude_range"] if dis["amplitude_random"] else [dis["amplitude_fixed"]]
+    check(dis["base"] - max(abs(a) for a in amplitudes) > 0,
           "dissipation.base - max|amplitude| must be > 0 (c must stay positive for CG)")
     check(src["count"] >= 0, "sources.count must be >= 0")
     check(src["sigma"] > 0, "sources.sigma must be > 0")
@@ -131,20 +158,29 @@ def validate_config(cfg):
 # Process 1: System assembly (CPU)
 # --------------------------------------------------------------------------- #
 def draw_parameters(seed, dis, src):
-    """Draw all random parameters with scalar calls in order."""
+    """Draw all random parameters with scalar calls in order.
+
+    A parameter with <name>_random: false takes its fixed value instead. It is still drawn
+    (and the draw discarded), so the other parameters keep their values for a given seed.
+    """
     rng = np.random.default_rng(seed)
     k_lo, k_hi = (int(k) for k in dis["frequency_range"])
     ph_lo, ph_hi = (p * np.pi for p in dis["phase_range_pi"])
 
-    p = dict(A_c=rng.uniform(*dis["amplitude_range"]))
-    p["k_x"] = int(rng.integers(k_lo, k_hi + 1))
-    p["k_y"] = int(rng.integers(k_lo, k_hi + 1))
-    p["phi_x"] = rng.uniform(ph_lo, ph_hi)
-    p["phi_y"] = rng.uniform(ph_lo, ph_hi)
-    p["sources"] = [(rng.uniform(*src["strength_range"]),   # q_m
-                     rng.uniform(*src["position_range"]),   # x_m
-                     rng.uniform(*src["position_range"]))   # y_m
-                    for _ in range(int(src["count"]))]
+    a = rng.uniform(*dis["amplitude_range"])
+    p = dict(A_c=a if dis["amplitude_random"] else dis["amplitude_fixed"])
+    for key in ("k_x", "k_y"):
+        k = int(rng.integers(k_lo, k_hi + 1))
+        p[key] = k if dis["frequency_random"] else dis["frequency_fixed"]
+    for key in ("phi_x", "phi_y"):
+        phi = rng.uniform(ph_lo, ph_hi)
+        p[key] = phi if dis["phase_random"] else dis["phase_fixed_pi"] * np.pi
+    p["sources"] = []
+    for m in range(int(src["count"])):
+        q = rng.uniform(*src["strength_range"])
+        xy = (rng.uniform(*src["position_range"]), rng.uniform(*src["position_range"]))
+        p["sources"].append((q if src["strength_random"] else src["strength_fixed"],
+                             *(xy if src["position_random"] else src["position_fixed"][m])))
     return p
 
 

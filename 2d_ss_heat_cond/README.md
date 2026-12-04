@@ -7,7 +7,7 @@ $$
 $$
 
 - $c(x,y) = \text{base} + A_c \sin(\pi k_x x + \phi_x)\sin(\pi k_y y + \phi_y)$ is a spatially varying heat-loss coefficient.
-- $f(x,y)$ is a sum of $M$ Gaussian heat sources ($q_m > 0$) and sinks ($q_m < 0$).
+- $f(x,y)$ is a sum of $M$ Gaussian heat sources with strength $q_m \ge 0$. A range with negative values would also allow heat sinks ($q_m < 0$).
 
 All random parameters are drawn from a seeded generator, so the same seed always gives the same problem.
 
@@ -25,7 +25,7 @@ $$
 with the random parameters drawn independently as
 
 $$
-A_c \sim \mathcal{U}(0.5, 1.5), \quad k_x, k_y \sim \mathcal{U}\{1, 2, 3\}, \quad \phi_x, \phi_y \sim \mathcal{U}(0, 2\pi), \quad q_m \sim \mathcal{U}(-10, 10), \quad x_m, y_m \sim \mathcal{U}(0.15, 0.85)
+A_c \sim \mathcal{U}(0.5, 1.5), \quad k_x, k_y \sim \mathcal{U}\{1, 2, 3\}, \quad \phi_x, \phi_y \sim \mathcal{U}(0, 2\pi), \quad q_m \sim \mathcal{U}(0, 10), \quad x_m, y_m \sim \mathcal{U}(0.15, 0.85)
 $$
 
 Since $|A_c| \le 1.5$, $c(x,y) \ge 0.5 > 0$ everywhere, which keeps $A$ symmetric positive definite for CG.
@@ -37,9 +37,15 @@ The generator is `rng = numpy.random.default_rng(seed)`. Each parameter is drawn
 1. `A_c = rng.uniform(0.5, 1.5)`
 2. `k_x = rng.integers(1, 4)`, then `k_y = rng.integers(1, 4)`
 3. `phi_x = rng.uniform(0, 2*np.pi)`, then `phi_y = rng.uniform(0, 2*np.pi)`
-4. For each source $m = 1, \dots, M$: `q_m = rng.uniform(-10, 10)`, `x_m = rng.uniform(0.15, 0.85)`, `y_m = rng.uniform(0.15, 0.85)`
+4. For each source $m = 1, \dots, M$: `q_m = rng.uniform(0, 10)`, `x_m = rng.uniform(0.15, 0.85)`, `y_m = rng.uniform(0.15, 0.85)`
 
 Any reimplementation has to keep this order to reproduce the same problem for a given seed.
+
+### Fixing parameters
+
+Each random parameter can be fixed in the config: set `<name>_random: false` (`amplitude`, `frequency`, `phase`, `strength` or `position`), and the value in `<name>_fixed` is used instead (`phase_fixed_pi` for the phase). The default fixed values are the midpoints of the ranges: $A_c = 1$, $k_x = k_y = 2$, $\phi_x = \phi_y = \pi$, $q_m = 5$. For positions, the midpoint would put every source at the centre, so `position_fixed` is a list with one `[x, y]` per source (as many as `sources.count`); the default is five points in a dice pattern around the centre.
+
+A fixed parameter is still drawn, and the draw is discarded, so fixing one parameter doesn't change the values of the others for the same seed.
 
 ### Grid and vector ordering
 
@@ -195,8 +201,8 @@ Partitions, accounts and limits differ between clusters. Check these before the 
 `heat_cond-config.yaml` contains every adjustable parameter, with comments:
 
 - `run`: grid size `n` (interior points per dimension, $N = n^2$ unknowns), `seed`, `outdir`, `device` (`auto`, `gpu` or `cpu`)
-- `dissipation`: the parameters of $c(x,y)$ and the ranges its random values are drawn from
-- `sources`: number of sources $M$, Gaussian width $\sigma$, and the ranges for source strength and position
+- `dissipation`: the parameters of $c(x,y)$, the ranges its random values are drawn from, and whether each is random or fixed
+- `sources`: number of sources $M$, Gaussian width $\sigma$, and the ranges for source strength and position, each random or fixed
 - `solver`: relative residual tolerance and maximum number of iterations
 - `plot`: colormap and resolution
 
