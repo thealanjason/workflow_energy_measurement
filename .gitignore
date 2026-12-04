@@ -8,3 +8,4 @@ out/
 out_*/
 heat2d_*.out
 submitted/
+.DS_Store
