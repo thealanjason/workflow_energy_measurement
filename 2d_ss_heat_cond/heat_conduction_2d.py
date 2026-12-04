@@ -25,6 +25,7 @@ import argparse
 import inspect
 import json
 import math
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -325,6 +326,45 @@ def postprocess(cfg):
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
+def save_provenance(cfg, argv):
+    """Write the settings used and the code version to outdir.
+
+    config.yaml    the config after command-line overrides, with the seed actually used
+    git_info.txt   command line, git commit and uncommitted changes
+    git_diff.patch uncommitted changes to tracked files (if any)
+    """
+    outdir = cfg["run"]["outdir"]
+    outdir.mkdir(parents=True, exist_ok=True)
+
+    used = {sec: dict(vals) for sec, vals in cfg.items()}
+    used["run"]["outdir"] = str(used["run"]["outdir"])
+    with open(outdir / "config.yaml", "w") as fh:
+        yaml.safe_dump(used, fh, sort_keys=False)
+
+    def git(*args):
+        try:
+            res = subprocess.run(["git", *args], cwd=Path(__file__).resolve().parent,
+                                 capture_output=True, text=True)
+        except FileNotFoundError:  # git not installed
+            return None
+        return res.stdout if res.returncode == 0 else None
+
+    lines = [f"command: {' '.join(argv)}"]
+    (outdir / "git_diff.patch").unlink(missing_ok=True)  # don't keep one from an earlier run
+    commit = git("rev-parse", "HEAD")
+    if commit is None:
+        lines.append("commit: unknown (git not available or not a repository)")
+    else:
+        status = git("status", "--short") or ""
+        lines += [f"commit: {commit.strip()}",
+                  "uncommitted changes (git status):" if status else "uncommitted changes: none"]
+        lines += status.splitlines()
+        diff = git("diff", "HEAD") or ""
+        if diff:
+            (outdir / "git_diff.patch").write_text(diff)
+    (outdir / "git_info.txt").write_text("\n".join(lines) + "\n")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -338,6 +378,7 @@ def main():
 
     overrides = {k: getattr(args, k) for k in ("n", "seed", "outdir", "device")}
     cfg = load_config(args.config, overrides)
+    save_provenance(cfg, sys.argv)
 
     assemble(cfg)
     if not solve(cfg)["converged"]:
