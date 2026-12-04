@@ -16,8 +16,8 @@ The pipeline runs three processes in sequence:
     2. solve         -> x.npy, run_record.json
     3. postprocess   -> temperature_map.png
 
-The solver uses CuPy's CG (cupyx.scipy.sparse.linalg.cg) on an NVIDIA GPU when available,
-and otherwise falls back to SciPy's CG (scipy.sparse.linalg.cg) on the CPU.
+The solver uses SciPy's CG (scipy.sparse.linalg.cg) on the CPU, or CuPy's CG
+(cupyx.scipy.sparse.linalg.cg) on an NVIDIA GPU, depending on run.device (cpu, gpu or auto).
 The device used is recorded.
 """
 

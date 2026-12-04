@@ -9,7 +9,7 @@ $$
 - $c(x,y) = \text{base} + A_c \sin(\pi k_x x + \phi_x)\sin(\pi k_y y + \phi_y)$ is a spatially varying heat-loss coefficient.
 - $f(x,y)$ is a sum of $M$ Gaussian heat sources with strength $q_m \ge 0$. A range with negative values would also allow heat sinks ($q_m < 0$).
 
-All random parameters are drawn from a seeded generator, so the same seed always gives the same problem.
+All random parameters are drawn from a seeded generator, so the same seed always gives the same problem. Each of them can also be fixed to a set value (see [Fixing parameters](#fixing-parameters)).
 
 ## Model details
 
@@ -71,7 +71,8 @@ A run is flagged as under-resolved (a warning, and `"under_resolved": true` in `
 |---|---|
 | `heat_conduction_2d.py` | The pipeline (assembly, solver, plot) |
 | `heat_cond-config.yaml` | All adjustable parameters |
-| `heat_cond-env.yaml` | micromamba/conda environment |
+| `heat_cond-env-cpu.yaml` | micromamba/conda environment for the CPU |
+| `heat_cond-env-gpu.yaml` | the same plus CuPy, for an NVIDIA GPU |
 | `run_heat.sh` | Submits the pipeline as a Slurm job (see [Running on a Slurm cluster](#running-on-a-slurm-cluster)) |
 
 ## Setup
@@ -79,15 +80,22 @@ A run is flagged as under-resolved (a warning, and `"under_resolved": true` in `
 Requires [micromamba](https://mamba.readthedocs.io/en/latest/installation/micromamba-installation.html). Works on macOS, Linux and Windows.
 
 ```bash
-micromamba create -f heat_cond-env.yaml
-micromamba activate 2d_ss_heat_cond
+micromamba create -f heat_cond-env-cpu.yaml
+micromamba activate heat_cond-cpu
 ```
 
 The dependency versions are deliberately not pinned, so the environment resolves on as many machines as possible. For reproducible measurement runs, versions can be pinned.
 
 ### GPU (optional)
 
-The solver can run on an NVIDIA GPU through CuPy. On a Linux or Windows machine with an NVIDIA GPU, uncomment `cupy` and `cuda-version` in `heat_cond-env.yaml` before creating the environment. Set `cuda-version` to match your machine: `nvidia-smi` shows the highest CUDA version the installed driver supports.
+The solver can run on an NVIDIA GPU through CuPy. On a Linux or Windows machine with an NVIDIA GPU, use the GPU environment instead (or in addition):
+
+```bash
+micromamba create -f heat_cond-env-gpu.yaml
+micromamba activate heat_cond-gpu
+```
+
+It contains everything from the CPU environment plus CuPy, so it can also run CPU solves. Set `cuda-version` in `heat_cond-env-gpu.yaml` to match your machine: `nvidia-smi` shows the highest CUDA version the installed driver supports.
 
 `device: cpu` (the default) always uses the CPU. To use a GPU, set `device: gpu` or `device: auto`. With `auto`, the solve falls back to the CPU with a warning when CuPy or a GPU is missing (for example on macOS). With `gpu`, the script stops with an error instead. The `device` field in `run_record.json` shows which device was actually used.
 
@@ -134,21 +142,23 @@ bash run_heat.sh --n 128 --seed 3         # options are passed on to heat_conduc
 bash run_heat.sh --config my-config.yaml
 ```
 
-The script works from any directory. Relative paths given with `--config` or `--outdir` are relative to the directory of `run_heat.sh`, not to the directory you run it from. It needs the micromamba environment from [Setup](#setup), with `micromamba shell init` done.
+The script works from any directory. Relative paths given with `--config` or `--outdir` are relative to the directory of `run_heat.sh`, not to the directory you run it from. It needs the micromamba environments from [Setup](#setup), with `micromamba shell init` done: the CPU environment always (it is used to read the config before submitting), and the GPU environment for GPU jobs.
 
 ### How it works
 
 1. **On the login node**, the script reads `device` from the config, using the config loader of `heat_conduction_2d.py`. An invalid config is reported here, before the job is submitted. The script then submits itself with `sbatch`, requesting a GPU when `device` is `gpu` or `auto`:
 
-   | `device` | The job requests | The solver then uses |
-   |---|---|---|
-   | `cpu` | a node in `CPU_PARTITION`, no GPU | the CPU |
-   | `gpu` | one GPU (`--gres=gpu:1`) in `GPU_PARTITION` | the GPU, or stops with an error |
-   | `auto` | one GPU (`--gres=gpu:1`) in `GPU_PARTITION` | the GPU, or the CPU with a warning |
+   | `device` | The job requests | Environment | The solver then uses |
+   |---|---|---|---|
+   | `cpu` | a node in `CPU_PARTITION`, no GPU | `heat_cond-cpu` | the CPU |
+   | `gpu` | one GPU (`--gres=gpu:1`) in `GPU_PARTITION` | `heat_cond-gpu` | the GPU, or stops with an error |
+   | `auto` | one GPU (`--gres=gpu:1`) in `GPU_PARTITION` | `heat_cond-gpu` | the GPU, or the CPU with a warning |
+
+   If the needed environment doesn't exist, the script stops before submitting.
 
    `CPU_PARTITION` and `GPU_PARTITION` are set at the top of `run_heat.sh`. A GPU job runs entirely on a node in `GPU_PARTITION`: only the CG solve runs on the GPU, while assembly, data transfers, plotting and file output run on that node's own CPU. `CPU_PARTITION` doesn't apply to GPU jobs.
 
-   CPU and GPU partitions can have different CPUs (on RWTH CLAIX, `c23ms` and `c23g` nodes have Intel Xeon CPUs, `c25ms` and `c25g` nodes have AMD EPYC CPUs).
+   CPU and GPU partitions can have different CPUs. On RWTH CLAIX, `c23ms` and `c23g` nodes have the same Intel Xeon CPU.
 
 2. **On the compute node**, it runs `heat_conduction_2d.py`, which reads the same config, picks the device and records it in `run_record.json`. `OMP_NUM_THREADS` is set to the number of allocated cores.
 

@@ -3,7 +3,8 @@
 #
 #   bash run_heat.sh [--config FILE] [other options for heat_conduction_2d.py]
 #
-# Reads `device` from the config and submits this script, with a GPU for gpu/auto.
+# Reads `device` from the config and submits this script: cpu runs in the CPU environment,
+# gpu/auto get a GPU and run in the GPU environment.
 # The device is set only in the config, so --device is not accepted.
 # The config is copied to submitted/ at submission, so later edits don't affect waiting jobs.
 # The copy is deleted after a successful run (the output folder has config.yaml).
@@ -17,7 +18,10 @@
 
 set -euo pipefail
 
-ENV_NAME=2d_ss_heat_cond
+# micromamba environments, from heat_cond-env-cpu.yaml and heat_cond-env-gpu.yaml.
+# Reading the config on the login node uses the CPU environment, so it is always needed.
+ENV_CPU=heat_cond-cpu
+ENV_GPU=heat_cond-gpu
 # Partitions are cluster-specific. A cpu job runs on a node in CPU_PARTITION. A gpu/auto job
 # runs entirely on a node in GPU_PARTITION: CG on its GPU, everything else (assembly, plot)
 # on that node's own CPU, so CPU_PARTITION doesn't apply to it.
@@ -59,17 +63,24 @@ if [[ -z "${SLURM_JOB_ID:-}" ]]; then
     cp "$config" "$snapshot"
 
     # Use the Python script's own loader, which also validates the config.
-    device=$("$MICROMAMBA" run -n "$ENV_NAME" python -c 'import sys, heat_conduction_2d as h
+    device=$("$MICROMAMBA" run -n "$ENV_CPU" python -c 'import sys, heat_conduction_2d as h
 print(h.load_config(sys.argv[1], {})["run"]["device"])' "$snapshot") || { rm "$snapshot"; exit 1; }
 
     opts=(--export=ALL)   # pass the micromamba settings on (RWTH defaults to NONE)
     if [[ "$device" == cpu ]]; then
+        env=$ENV_CPU env_file=heat_cond-env-cpu.yaml
         opts+=(${CPU_PARTITION:+--partition=$CPU_PARTITION})
     else
+        env=$ENV_GPU env_file=heat_cond-env-gpu.yaml
         opts+=(--gres=gpu:1 ${GPU_PARTITION:+--partition=$GPU_PARTITION})
     fi
-    echo "config: $config (copied to $snapshot), device: $device -> sbatch ${opts[*]}"
-    export CONFIG_SNAPSHOT="$snapshot"
+    # Fail now, not after waiting in the queue, if the environment is missing.
+    "$MICROMAMBA" run -n "$env" true 2>/dev/null || {
+        echo "ERROR: environment $env not found. Create it with" \
+             "'micromamba create -f $env_file'." >&2
+        rm "$snapshot"; exit 1; }
+    echo "config: $config (copied to $snapshot), device: $device, env: $env -> sbatch ${opts[*]}"
+    export CONFIG_SNAPSHOT="$snapshot" RUN_ENV="$env"
     exec sbatch "${opts[@]}" "$(basename "$0")" "$@"
 fi
 
@@ -86,7 +97,7 @@ log="heat2d_$SLURM_JOB_ID.out"
 trap 'if [[ -d "$outdir" && -f "$log" ]]; then mv "$log" "$outdir/"; fi' EXIT
 
 # The snapshot always replaces --config.
-"$MICROMAMBA" run -n "$ENV_NAME" python -u heat_conduction_2d.py \
+"$MICROMAMBA" run -n "$RUN_ENV" python -u heat_conduction_2d.py \
     "$@" --outdir "$outdir" --config "$CONFIG_SNAPSHOT"
 
 # Reached only if the run succeeded (set -e); the output folder has config.yaml.
