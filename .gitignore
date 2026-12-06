@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.npz
+*.npy
+temperature_map.png
+run_record.json
+out/
+out_*/
+heat2d*.out
+submitted/
+.DS_Store

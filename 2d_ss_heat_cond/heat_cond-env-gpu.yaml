@@ -1,0 +1,14 @@
+# GPU environment: the CPU environment plus CuPy. Used for device: gpu and auto.
+# Linux or Windows with an NVIDIA GPU only. Set cuda-version to at most the CUDA version
+# that `nvidia-smi` shows on the GPU machine.
+name: heat_cond-gpu
+channels:
+  - conda-forge
+dependencies:
+  - python
+  - numpy
+  - scipy
+  - matplotlib
+  - pyyaml
+  - cupy
+  - cuda-version=12

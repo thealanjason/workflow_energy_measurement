@@ -1,0 +1,10 @@
+# CPU environment: runs everywhere (macOS, Linux, Windows). Used for device: cpu.
+name: heat_cond-cpu
+channels:
+  - conda-forge
+dependencies:
+  - python
+  - numpy
+  - scipy
+  - matplotlib
+  - pyyaml
