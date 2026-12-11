@@ -6,7 +6,7 @@ $$
 -\nabla^2 T(x,y) + c(x,y)\,T(x,y) = f(x,y) \quad \text{in } (0,1)^2, \qquad T = 0 \text{ on } \partial\Omega
 $$
 
-- $c(x,y) = \text{base} + A_c \sin(\pi k_x x + \phi_x)\sin(\pi k_y y + \phi_y)$ is a spatially varying heat-loss coefficient.
+- $c(x,y) = \text{constant} + A_c \sin(\pi k_x x + \phi_x)\sin(\pi k_y y + \phi_y)$ is a spatially varying heat-loss coefficient.
 - $f(x,y)$ is a sum of $M$ Gaussian heat sources with strength $q_m \ge 0$. A range with negative values would also allow heat sinks ($q_m < 0$).
 
 All random parameters are drawn from a seeded generator, so the same seed always gives the same problem. Each of them can also be fixed to a set value (see [Fixing parameters](#fixing-parameters)).

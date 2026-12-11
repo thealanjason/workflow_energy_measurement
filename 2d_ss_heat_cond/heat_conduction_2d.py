@@ -51,7 +51,7 @@ RANDOM_PARAMS = [("dissipation", "amplitude", "amplitude_fixed"),
 INT_KEYS = [("run", "n"), ("run", "seed"), ("sources", "count"),
             ("solver", "max_iterations"), ("plot", "dpi"), ("dissipation", "frequency_range"),
             ("dissipation", "frequency_fixed")]
-FLOAT_KEYS = [("dissipation", "base"), ("dissipation", "amplitude_range"),
+FLOAT_KEYS = [("dissipation", "constant"), ("dissipation", "amplitude_range"),
               ("dissipation", "phase_range_pi"), ("sources", "sigma"),
               ("sources", "strength_range"), ("sources", "position_range"),
               ("solver", "tolerance"), ("dissipation", "amplitude_fixed"),
@@ -141,8 +141,8 @@ def validate_config(cfg):
         check(all(0 < v < 1 for xy in pos for v in xy),
               "sources.position_fixed values must be inside (0, 1)")
     amplitudes = dis["amplitude_range"] if dis["amplitude_random"] else [dis["amplitude_fixed"]]
-    check(dis["base"] - max(abs(a) for a in amplitudes) > 0,
-          "dissipation.base - max|amplitude| must be > 0 (c must stay positive for CG)")
+    check(dis["constant"] - max(abs(a) for a in amplitudes) > 0,
+          "dissipation.constant - max|amplitude| must be > 0 (c must stay positive for CG)")
     check(src["count"] >= 0, "sources.count must be >= 0")
     check(src["sigma"] > 0, "sources.sigma must be > 0")
     check(sol["tolerance"] > 0, "solver.tolerance must be > 0")
@@ -198,20 +198,20 @@ def assemble(cfg):
     # 2D Laplacian as Kronecker sum of the 1D second-derivative matrix (zero Dirichlet BCs)
     D1 = sp.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(n, n)) / h**2
     I = sp.identity(n)
-    A_base = sp.kron(I, D1) + sp.kron(D1, I)
+    A_laplacian = sp.kron(I, D1) + sp.kron(D1, I)
 
     # Interior grid; indexing="ij" gives X[i-1, j-1] = x_i, so ravel() (C order)
     # gives k = (i-1) n + (j-1)
     pts = np.arange(1, n + 1) * h
     X, Y = np.meshgrid(pts, pts, indexing="ij")
 
-    c = dis["base"] + p["A_c"] * np.sin(np.pi * p["k_x"] * X + p["phi_x"]) \
+    c = dis["constant"] + p["A_c"] * np.sin(np.pi * p["k_x"] * X + p["phi_x"]) \
                                * np.sin(np.pi * p["k_y"] * Y + p["phi_y"])
     f = np.zeros_like(X)
     for q, xm, ym in p["sources"]:
         f += q * np.exp(-((X - xm) ** 2 + (Y - ym) ** 2) / (2 * sigma**2))
 
-    A = (A_base + sp.diags(c.ravel())).tocsr()
+    A = (A_laplacian + sp.diags(c.ravel())).tocsr()
     b = f.ravel()
 
     outdir.mkdir(parents=True, exist_ok=True)

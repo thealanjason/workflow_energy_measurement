@@ -8,12 +8,12 @@ run:
   outdir: out           # output directory (relative to where you run the script)
   device: cpu          # auto (GPU if available, else CPU) | gpu | cpu
 
-# c(x,y) = base + A_c * sin(pi*k_x*x + phi_x) * sin(pi*k_y*y + phi_y)
-# base - max|amplitude| must be > 0, so that c > 0 and A stays positive definite.
+# c(x,y) = constant + A_c * sin(pi*k_x*x + phi_x) * sin(pi*k_y*y + phi_y)
+# constant - max|amplitude| must be > 0, so that c > 0 and A stays positive definite.
 # <name>_random: true draws the parameter from its range; false uses the fixed value.
 # The fixed values below are the midpoints of the ranges.
 dissipation:
-  base: 2.0
+  constant: 2.0
   amplitude_range: [0.5, 1.5]   # A_c ~ U(lo, hi)
   amplitude_random: true
   amplitude_fixed: 1.0
