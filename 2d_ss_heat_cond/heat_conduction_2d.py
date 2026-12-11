@@ -195,7 +195,8 @@ def assemble(cfg):
 
     p = draw_parameters(seed, dis, src)
 
-    # 2D Laplacian as Kronecker sum of the 1D second-derivative matrix (zero Dirichlet BCs)
+    # Negative 2D Laplacian (five-point stencil) as the Kronecker sum I⊗D1 + D1⊗I of the
+    # 1D second-difference matrix, with zero Dirichlet BCs
     D1 = sp.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(n, n)) / h**2
     I = sp.identity(n)
     A_laplacian = sp.kron(I, D1) + sp.kron(D1, I)

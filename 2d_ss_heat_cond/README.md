@@ -9,9 +9,81 @@ $$
 - $c(x,y) = \text{constant} + A_c \sin(\pi k_x x + \phi_x)\sin(\pi k_y y + \phi_y)$ is a spatially varying heat-loss coefficient.
 - $f(x,y)$ is a sum of $M$ Gaussian heat sources with strength $q_m \ge 0$. A range with negative values would also allow heat sinks ($q_m < 0$).
 
-All random parameters are drawn from a seeded generator, so the same seed always gives the same problem. Each of them can also be fixed to a set value (see [Fixing parameters](#fixing-parameters)).
+All random parameters are drawn from a seeded generator, so the same seed always gives the same problem. Each of them can also be fixed to a set value.
 
-## Model details
+## Numerics
+
+### Grid and vector ordering
+
+The unit square is covered by a uniform grid with spacing $h = 1/(n+1)$, with points $(x_i, y_j) = (ih, jh)$ for $i, j = 0, \dots, n+1$. The points on the boundary ($i$ or $j$ equal to $0$ or $n+1$) have the known value $T = 0$. The remaining $n \times n$ interior points, $i, j = 1, \dots, n$, are the unknowns, so there are $N = n^2$ of them.
+
+To get a linear system, the unknowns $T_{i,j}$ are stacked into one vector. The index $j$ (the $y$ direction) runs fastest:
+
+$$
+k = (i-1)\,n + (j-1), \qquad k = 0, \dots, N-1
+$$
+
+$$
+\mathbf{x} = [\,T_{1,1}, T_{1,2}, \dots, T_{1,n},\; T_{2,1}, \dots, T_{2,n},\; \dots,\; T_{n,1}, \dots, T_{n,n}\,]
+$$
+
+The right-hand side `b.npy` ($f$ at the grid points) and the diagonal of $c$ use the same ordering as `x.npy`, the computed temperature at the interior points. In NumPy terms:
+
+- `x.reshape(n, n)[i-1, j-1]` is $T_{i,j}$, so the first index runs along $x$ and the second along $y$.
+- `np.pad(x.reshape(n, n), 1)` adds the ring of boundary zeros, giving the full $(n+2) \times (n+2)$ field.
+
+All arrays are stored and computed in `float64`, so that CG can reach the $10^{-8}$ residual tolerance.
+
+### Discretization
+
+The problem is discretized with **finite differences** on the grid above. At each interior point, $-\nabla^2 T$ is replaced by the standard five-point stencil, which is second-order accurate ($O(h^2)$ error for smooth solutions):
+
+$$
+\frac{4T_{i,j} - T_{i-1,j} - T_{i+1,j} - T_{i,j-1} - T_{i,j+1}}{h^2} + c_{i,j}\,T_{i,j} = f_{i,j}, \qquad i,j = 1,\dots,n
+$$
+
+with $c_{i,j} = c(x_i, y_j)$ and $f_{i,j} = f(x_i, y_j)$. Neighbours on the boundary have $T = 0$, so they drop out and no boundary terms are needed. Writing one such equation per interior point, in the order given by $k$, gives the linear system $A\mathbf{x} = \mathbf{b}$ with
+
+- $\mathbf{x}$: the unknown temperatures $T_{i,j}$,
+- $\mathbf{b}$: the source $f$ sampled at the grid points, $b_k = f_{i,j}$ (not integrated, as it would be in a finite element method),
+- $A = L + \operatorname{diag}(c)$: the discrete operator $L$ for $-\nabla^2$ plus the heat-loss coefficient $c$ on the diagonal, since $c$ multiplies $T$ pointwise.
+
+**Structure of $A$.** With this ordering, $A$ is block tridiagonal with $n \times n$ blocks:
+
+$$
+A = \frac{1}{h^2}
+\begin{bmatrix}
+B_1 & -I & & \\
+-I & B_2 & -I & \\
+& \ddots & \ddots & \ddots \\
+& & -I & B_n
+\end{bmatrix},
+\qquad
+B_i = \operatorname{tridiag}\!\left(-1,\; 4 + h^2 c_{i,j},\; -1\right)_{j=1,\dots,n}
+$$
+
+Each row has at most five nonzeros, so $A$ has about $5n^2$ nonzeros for $N = n^2$ unknowns, and it is stored as a sparse CSR matrix. $A$ is symmetric positive definite as long as $c > 0$, which is why the conjugate gradient method applies.
+
+**Building $L$ with Kronecker products.** Let $D$ be the 1D second-difference matrix
+
+$$
+D = \frac{1}{h^2}\operatorname{tridiag}(-1, 2, -1) \in \mathbb{R}^{n \times n}
+$$
+
+which approximates $-\partial^2/\partial x^2$ on one grid line. In the ordering $k = (i-1)n + (j-1)$, the index $j$ (the $y$ direction) varies fastest. Then $I \otimes D$ applies $D$ along $y$ within each block of $n$ unknowns, and $D \otimes I$ applies it along $x$, between blocks. The 2D operator is their sum:
+
+$$
+L = I \otimes D + D \otimes I
+$$
+
+In the code, `A_laplacian` is $L$ (the negative Laplacian, which is positive definite), built with `scipy.sparse.kron`. Adding `diags(c.ravel())` gives $A$.
+
+**References.**
+
+- R. J. LeVeque, *Finite Difference Methods for Ordinary and Partial Differential Equations*, SIAM, 2007: the five-point stencil for the Poisson equation and the resulting block-tridiagonal matrix.
+- G. Strang, *Computational Science and Engineering*, Wellesley-Cambridge Press, 2007: the Kronecker-product form $I \otimes D + D \otimes I$ of the 2D matrix.
+
+## Parameters
 
 ### Default parameters
 
@@ -47,23 +119,9 @@ Each random parameter can be fixed in the config: set `<name>_random: false` (`a
 
 A fixed parameter is still drawn, and the draw is discarded, so fixing one parameter doesn't change the values of the others for the same seed.
 
-### Grid and vector ordering
-
-The interior grid points are $(x_i, y_j) = (ih, jh)$ for $i, j = 1, \dots, n$, with $h = 1/(n+1)$. The boundary points ($i$ or $j$ equal to $0$ or $n+1$) are fixed at $T = 0$ and are not unknowns.
-
-All vectors (`b.npy`, `x.npy`, the diagonal $c$) use the 0-based index map
-
-$$
-k = (i-1)\,n + (j-1)
-$$
-
-so $\mathbf{x} = [T_{1,1}, T_{1,2}, \dots, T_{1,n}, T_{2,1}, \dots, T_{n,n}]$. `x.npy` is the temperature at the interior points: `x.reshape(n, n)` gives the field with the first index along $x$, and padding it with a ring of zeros adds the boundary.
-
-All arrays are stored and computed in `float64`, so that CG can reach the $10^{-8}$ residual tolerance.
-
 ### Resolution check
 
-A run is flagged as under-resolved (a warning, and `"under_resolved": true` in `run_record.json`) when a source spans fewer than three grid steps, $\sigma < 3h$. With $\sigma = 0.1$ this flags $n \le 28$. The original specification uses the cutoff $n < 30$; the two differ only at $n = 29$, where $\sigma = 3h$ exactly.
+A run is flagged as under-resolved (a warning, and `"under_resolved": true` in `run_record.json`) when a source spans fewer than three grid steps, $\sigma < 3h$. With the default $\sigma = 0.1$, this flags $n \le 28$. The original specification uses the cutoff $n < 30$; the two differ only at $n = 29$, where $\sigma = 3h$ exactly.
 
 ## Files
 
