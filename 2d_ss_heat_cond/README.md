@@ -173,6 +173,16 @@ python heat_conduction_2d.py --n 128 --seed 3 --device cpu --outdir out_128
 python heat_conduction_2d.py --config my-config.yaml
 ```
 
+Each step can also be run as its own command, for example from a workflow manager. The steps pass data through the files in `outdir`:
+
+```bash
+python heat_conduction_2d.py assemble    --config heat_cond-config.yaml --outdir out
+python heat_conduction_2d.py solve       --config out/config.yaml --outdir out
+python heat_conduction_2d.py postprocess --config out/config.yaml --outdir out
+```
+
+`solve` and `postprocess` need the `config.yaml` written by `assemble`, which has the `n` and seed actually used. `--n` and `--seed` can therefore only be set for `assemble`.
+
 The pipeline runs three steps in sequence:
 
 | Step | What it does | Output |

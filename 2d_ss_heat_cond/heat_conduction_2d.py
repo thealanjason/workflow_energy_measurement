@@ -16,6 +16,13 @@ The pipeline runs three processes in sequence:
     2. solve         -> x.npy, run_record.json
     3. postprocess   -> temperature_map.png
 
+Each process can also be run as its own command. They pass data through the files in outdir.
+assemble writes the settings used to outdir/config.yaml, which the later steps read:
+
+    python heat_conduction_2d.py assemble    --config heat_cond-config.yaml --outdir out
+    python heat_conduction_2d.py solve       --config out/config.yaml --outdir out
+    python heat_conduction_2d.py postprocess --config out/config.yaml --outdir out
+
 The solver uses SciPy's CG (scipy.sparse.linalg.cg) on the CPU, or CuPy's CG
 (cupyx.scipy.sparse.linalg.cg) on an NVIDIA GPU, depending on run.device (cpu, gpu or auto).
 The device used is recorded.
@@ -37,6 +44,7 @@ import yaml
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "heat_cond-config.yaml"
 DEVICES = ("auto", "gpu", "cpu")
+STEPS = ("all", "assemble", "solve", "postprocess")
 RANGE_KEYS = [("dissipation", "amplitude_range"), ("dissipation", "frequency_range"),
               ("dissipation", "phase_range_pi"), ("sources", "strength_range"),
               ("sources", "position_range")]
@@ -71,7 +79,12 @@ def is_under_resolved(n, sigma):
 # --------------------------------------------------------------------------- #
 # Configuration
 # --------------------------------------------------------------------------- #
-def load_config(path, overrides):
+def load_config(path, overrides, new_run=True):
+    """Load and check the config.
+
+    new_run=True:  start a new run from the user's config (assemble, or all steps).
+    new_run=False: continue a run, using the config.yaml that assemble wrote (solve, postprocess).
+    """
     with open(path) as fh:
         cfg = yaml.safe_load(fh)
     cfg["run"].update({k: v for k, v in overrides.items() if v is not None})
@@ -80,7 +93,12 @@ def load_config(path, overrides):
         cfg[sec].setdefault(f"{name}_random", True)  # configs without the flag: random
     convert_numbers(cfg)
     validate_config(cfg)
+    if new_run:
+        validate_plot_config(cfg)
     if cfg["run"]["seed"] is None:
+        if not new_run:
+            raise SystemExit("run.seed is null: use the config.yaml written by assemble, "
+                             "which has the seed actually used")
         # Draw a concrete random seed, so the run can still be reproduced from the record
         cfg["run"]["seed"] = np.random.SeedSequence().entropy
     return cfg
@@ -147,11 +165,19 @@ def validate_config(cfg):
     check(src["sigma"] > 0, "sources.sigma must be > 0")
     check(sol["tolerance"] > 0, "solver.tolerance must be > 0")
     check(sol["max_iterations"] >= 1, "solver.max_iterations must be >= 1")
-    # Plot settings are checked here, so a typo fails before the solve
+
+
+def validate_plot_config(cfg):
+    """Check the plot settings at the start of a run, so a typo fails before the solve.
+
+    Separate from validate_config, so that a standalone solve doesn't import matplotlib.
+    """
     import matplotlib
-    check(cfg["plot"]["colormap"] in matplotlib.colormaps,
-          f"plot.colormap '{cfg['plot']['colormap']}' is not a matplotlib colormap")
-    check(cfg["plot"]["dpi"] > 0, "plot.dpi must be > 0")
+    if cfg["plot"]["colormap"] not in matplotlib.colormaps:
+        raise SystemExit(f"Invalid config: plot.colormap '{cfg['plot']['colormap']}' "
+                         "is not a matplotlib colormap")
+    if cfg["plot"]["dpi"] <= 0:
+        raise SystemExit("Invalid config: plot.dpi must be > 0")
 
 
 # --------------------------------------------------------------------------- #
@@ -423,22 +449,36 @@ def save_provenance(cfg, argv):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--config", type=Path, default=DEFAULT_CONFIG,
-                    help=f"YAML config file (default: {DEFAULT_CONFIG.name} next to the script)")
+    ap.add_argument("step", nargs="?", choices=STEPS, default="all",
+                    help="run a single step (default: all three in sequence)")
+    ap.add_argument("--config", type=Path,
+                    help=f"YAML config file (default: {DEFAULT_CONFIG.name} next to the script; "
+                         "solve and postprocess need the config.yaml written by assemble)")
     ap.add_argument("--n", type=int, help="override run.n")
     ap.add_argument("--seed", type=int, help="override run.seed")
     ap.add_argument("--outdir", type=Path, help="override run.outdir")
     ap.add_argument("--device", choices=DEVICES, help="override run.device")
     args = ap.parse_args()
 
-    overrides = {k: getattr(args, k) for k in ("n", "seed", "outdir", "device")}
-    cfg = load_config(args.config, overrides)
-    save_provenance(cfg, sys.argv)
+    new_run = args.step in ("all", "assemble")
+    if not new_run:
+        # n and seed are fixed by the assembled system; changing them here would only make
+        # the run record or the plot wrong
+        if args.config is None:
+            ap.error(f"{args.step} needs --config: the config.yaml written by assemble")
+        if args.n is not None or args.seed is not None:
+            ap.error(f"--n and --seed can't be changed in {args.step}, only in assemble")
 
-    assemble(cfg)
-    if not solve(cfg)["converged"]:
+    overrides = {k: getattr(args, k) for k in ("n", "seed", "outdir", "device")}
+    cfg = load_config(args.config or DEFAULT_CONFIG, overrides, new_run)
+
+    if new_run:
+        save_provenance(cfg, sys.argv)
+        assemble(cfg)
+    if args.step in ("all", "solve") and not solve(cfg)["converged"]:
         sys.exit(1)
-    postprocess(cfg)
+    if args.step in ("all", "postprocess"):
+        postprocess(cfg)
 
 
 if __name__ == "__main__":
