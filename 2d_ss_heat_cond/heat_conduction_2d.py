@@ -16,6 +16,13 @@ The pipeline runs three processes in sequence:
     2. solve         -> x.npy, run_record.json
     3. postprocess   -> temperature_map.png
 
+Each process can also be run as its own command. They pass data through the files in outdir.
+assemble writes the settings used to outdir/config.yaml, which the later steps read:
+
+    python heat_conduction_2d.py assemble    --config heat_cond-config.yaml --outdir out
+    python heat_conduction_2d.py solve       --config out/config.yaml --outdir out
+    python heat_conduction_2d.py postprocess --config out/config.yaml --outdir out
+
 The solver uses SciPy's CG (scipy.sparse.linalg.cg) on the CPU, or CuPy's CG
 (cupyx.scipy.sparse.linalg.cg) on an NVIDIA GPU, depending on run.device (cpu, gpu or auto).
 The device used is recorded.
@@ -37,6 +44,7 @@ import yaml
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "heat_cond-config.yaml"
 DEVICES = ("auto", "gpu", "cpu")
+STEPS = ("all", "assemble", "solve", "postprocess")
 RANGE_KEYS = [("dissipation", "amplitude_range"), ("dissipation", "frequency_range"),
               ("dissipation", "phase_range_pi"), ("sources", "strength_range"),
               ("sources", "position_range")]
@@ -80,9 +88,6 @@ def load_config(path, overrides):
         cfg[sec].setdefault(f"{name}_random", True)  # configs without the flag: random
     convert_numbers(cfg)
     validate_config(cfg)
-    if cfg["run"]["seed"] is None:
-        # Draw a concrete random seed, so the run can still be reproduced from the record
-        cfg["run"]["seed"] = np.random.SeedSequence().entropy
     return cfg
 
 
@@ -107,8 +112,6 @@ def convert_numbers(cfg):
             if key not in cfg[sec]:
                 continue  # *_fixed values are only needed when the parameter isn't random
             value, name = cfg[sec][key], f"{sec}.{key}"
-            if key == "seed" and value is None:
-                continue  # seed: null -> a random seed is drawn in load_config
             if key == "position_fixed":  # list of [x, y] pairs
                 cfg[sec][key] = [[to_number(v, kind, name) for v in pair] for pair in value]
             elif isinstance(value, list):
@@ -124,7 +127,7 @@ def validate_config(cfg):
 
     run, dis, src, sol = cfg["run"], cfg["dissipation"], cfg["sources"], cfg["solver"]
     check(run["n"] >= 1, "run.n must be >= 1")
-    check(run["seed"] is None or run["seed"] >= 0, "run.seed must be >= 0 (or null)")
+    check(run["seed"] >= 0, "run.seed must be >= 0")
     check(run["device"] in DEVICES, "run.device must be auto, gpu or cpu")
     for sec, key in RANGE_KEYS:
         r = cfg[sec][key]
@@ -147,11 +150,19 @@ def validate_config(cfg):
     check(src["sigma"] > 0, "sources.sigma must be > 0")
     check(sol["tolerance"] > 0, "solver.tolerance must be > 0")
     check(sol["max_iterations"] >= 1, "solver.max_iterations must be >= 1")
-    # Plot settings are checked here, so a typo fails before the solve
+
+
+def validate_plot_config(cfg):
+    """Check the plot settings at the start of a run, so a typo fails before the solve.
+
+    Separate from validate_config, so that a standalone solve doesn't import matplotlib.
+    """
     import matplotlib
-    check(cfg["plot"]["colormap"] in matplotlib.colormaps,
-          f"plot.colormap '{cfg['plot']['colormap']}' is not a matplotlib colormap")
-    check(cfg["plot"]["dpi"] > 0, "plot.dpi must be > 0")
+    if cfg["plot"]["colormap"] not in matplotlib.colormaps:
+        raise SystemExit(f"Invalid config: plot.colormap '{cfg['plot']['colormap']}' "
+                         "is not a matplotlib colormap")
+    if cfg["plot"]["dpi"] <= 0:
+        raise SystemExit("Invalid config: plot.dpi must be > 0")
 
 
 # --------------------------------------------------------------------------- #
@@ -384,7 +395,7 @@ def postprocess(cfg):
 def save_provenance(cfg, argv):
     """Write the settings used and the code version to outdir.
 
-    config.yaml    the config after command-line overrides, with the seed actually used
+    config.yaml    the config after command-line overrides
     git_info.txt   command line, git commit and uncommitted changes
     git_diff.patch uncommitted changes to tracked files (if any)
     """
@@ -423,22 +434,36 @@ def save_provenance(cfg, argv):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--config", type=Path, default=DEFAULT_CONFIG,
-                    help=f"YAML config file (default: {DEFAULT_CONFIG.name} next to the script)")
+    ap.add_argument("step", nargs="?", choices=STEPS, default="all",
+                    help="run a single step (default: all three in sequence)")
+    ap.add_argument("--config", type=Path,
+                    help=f"YAML config file (default: {DEFAULT_CONFIG.name} next to the script; "
+                         "solve and postprocess need the config.yaml written by assemble)")
     ap.add_argument("--n", type=int, help="override run.n")
     ap.add_argument("--seed", type=int, help="override run.seed")
     ap.add_argument("--outdir", type=Path, help="override run.outdir")
     ap.add_argument("--device", choices=DEVICES, help="override run.device")
     args = ap.parse_args()
 
-    overrides = {k: getattr(args, k) for k in ("n", "seed", "outdir", "device")}
-    cfg = load_config(args.config, overrides)
-    save_provenance(cfg, sys.argv)
+    if args.step in ("solve", "postprocess"):
+        # n and seed are fixed by the assembled system; changing them here would only make
+        # the run record or the plot wrong
+        if args.config is None:
+            ap.error(f"{args.step} needs --config: the config.yaml written by assemble")
+        if args.n is not None or args.seed is not None:
+            ap.error(f"--n and --seed can't be changed in {args.step}, only in assemble")
 
-    assemble(cfg)
-    if not solve(cfg)["converged"]:
+    overrides = {k: getattr(args, k) for k in ("n", "seed", "outdir", "device")}
+    cfg = load_config(args.config or DEFAULT_CONFIG, overrides)
+
+    if args.step in ("all", "assemble"):
+        validate_plot_config(cfg)
+        save_provenance(cfg, sys.argv)
+        assemble(cfg)
+    if args.step in ("all", "solve") and not solve(cfg)["converged"]:
         sys.exit(1)
-    postprocess(cfg)
+    if args.step in ("all", "postprocess"):
+        postprocess(cfg)
 
 
 if __name__ == "__main__":

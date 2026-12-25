@@ -9,3 +9,5 @@ out_*/
 heat2d*.out
 submitted/
 .DS_Store
+alumet_csvs/
+alumet-config.toml

@@ -4,7 +4,7 @@
 
 run:
   n: 300                # interior grid points per dimension (N = n^2 unknowns, h = 1/(n+1))
-  seed: 0               # seed for numpy.random.default_rng (>= 0; null = random, recorded in run_record.json)
+  seed: 0               # seed for numpy.random.default_rng (integer >= 0)
   outdir: out           # output directory (relative to where you run the script)
   device: cpu          # auto (GPU if available, else CPU) | gpu | cpu
 
