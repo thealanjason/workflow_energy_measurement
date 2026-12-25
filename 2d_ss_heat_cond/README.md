@@ -181,7 +181,7 @@ python heat_conduction_2d.py solve       --config out/config.yaml --outdir out
 python heat_conduction_2d.py postprocess --config out/config.yaml --outdir out
 ```
 
-`solve` and `postprocess` need the `config.yaml` written by `assemble`, which has the `n` and seed actually used. `--n` and `--seed` can therefore only be set for `assemble`.
+`solve` and `postprocess` need the `config.yaml` written by `assemble`, which includes any command-line overrides. `--n` and `--seed` can therefore only be set for `assemble`.
 
 The pipeline runs three steps in sequence:
 
@@ -195,7 +195,7 @@ All outputs are written to `outdir` (default `out/`, relative to the directory y
 
 | File | Content |
 |---|---|
-| `config.yaml` | The settings actually used: the config with command-line overrides applied, and the seed actually used (also when `seed: null`) |
+| `config.yaml` | The settings actually used: the config with command-line overrides applied |
 | `git_info.txt` | The command line, the git commit, and the files with uncommitted changes |
 | `git_diff.patch` | The uncommitted changes to tracked files, if any |
 
@@ -346,7 +346,7 @@ Every solve writes `run_record.json`:
 }
 ```
 
-- `seed` is the seed actually used. With `seed: null`, a random seed is drawn and recorded here, so the run can be reproduced.
+- `seed` is the seed used for the random draws. It must be set in the config (or with `--seed`); `seed: null` gives an error.
 - `under_resolved` is `true` when the source width is smaller than three grid steps ($\sigma < 3h$).
 - `iterations` is the total over all CG passes, and `restarts` is the number of restarts (see above).
 - `final_relative_residual` is the true residual, recomputed after the solve.

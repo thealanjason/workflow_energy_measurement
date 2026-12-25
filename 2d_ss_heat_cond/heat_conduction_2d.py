@@ -79,12 +79,7 @@ def is_under_resolved(n, sigma):
 # --------------------------------------------------------------------------- #
 # Configuration
 # --------------------------------------------------------------------------- #
-def load_config(path, overrides, new_run=True):
-    """Load and check the config.
-
-    new_run=True:  start a new run from the user's config (assemble, or all steps).
-    new_run=False: continue a run, using the config.yaml that assemble wrote (solve, postprocess).
-    """
+def load_config(path, overrides):
     with open(path) as fh:
         cfg = yaml.safe_load(fh)
     cfg["run"].update({k: v for k, v in overrides.items() if v is not None})
@@ -93,14 +88,6 @@ def load_config(path, overrides, new_run=True):
         cfg[sec].setdefault(f"{name}_random", True)  # configs without the flag: random
     convert_numbers(cfg)
     validate_config(cfg)
-    if new_run:
-        validate_plot_config(cfg)
-    if cfg["run"]["seed"] is None:
-        if not new_run:
-            raise SystemExit("run.seed is null: use the config.yaml written by assemble, "
-                             "which has the seed actually used")
-        # Draw a concrete random seed, so the run can still be reproduced from the record
-        cfg["run"]["seed"] = np.random.SeedSequence().entropy
     return cfg
 
 
@@ -125,8 +112,6 @@ def convert_numbers(cfg):
             if key not in cfg[sec]:
                 continue  # *_fixed values are only needed when the parameter isn't random
             value, name = cfg[sec][key], f"{sec}.{key}"
-            if key == "seed" and value is None:
-                continue  # seed: null -> a random seed is drawn in load_config
             if key == "position_fixed":  # list of [x, y] pairs
                 cfg[sec][key] = [[to_number(v, kind, name) for v in pair] for pair in value]
             elif isinstance(value, list):
@@ -142,7 +127,7 @@ def validate_config(cfg):
 
     run, dis, src, sol = cfg["run"], cfg["dissipation"], cfg["sources"], cfg["solver"]
     check(run["n"] >= 1, "run.n must be >= 1")
-    check(run["seed"] is None or run["seed"] >= 0, "run.seed must be >= 0 (or null)")
+    check(run["seed"] >= 0, "run.seed must be >= 0")
     check(run["device"] in DEVICES, "run.device must be auto, gpu or cpu")
     for sec, key in RANGE_KEYS:
         r = cfg[sec][key]
@@ -410,7 +395,7 @@ def postprocess(cfg):
 def save_provenance(cfg, argv):
     """Write the settings used and the code version to outdir.
 
-    config.yaml    the config after command-line overrides, with the seed actually used
+    config.yaml    the config after command-line overrides
     git_info.txt   command line, git commit and uncommitted changes
     git_diff.patch uncommitted changes to tracked files (if any)
     """
@@ -460,8 +445,7 @@ def main():
     ap.add_argument("--device", choices=DEVICES, help="override run.device")
     args = ap.parse_args()
 
-    new_run = args.step in ("all", "assemble")
-    if not new_run:
+    if args.step in ("solve", "postprocess"):
         # n and seed are fixed by the assembled system; changing them here would only make
         # the run record or the plot wrong
         if args.config is None:
@@ -470,9 +454,10 @@ def main():
             ap.error(f"--n and --seed can't be changed in {args.step}, only in assemble")
 
     overrides = {k: getattr(args, k) for k in ("n", "seed", "outdir", "device")}
-    cfg = load_config(args.config or DEFAULT_CONFIG, overrides, new_run)
+    cfg = load_config(args.config or DEFAULT_CONFIG, overrides)
 
-    if new_run:
+    if args.step in ("all", "assemble"):
+        validate_plot_config(cfg)
         save_provenance(cfg, sys.argv)
         assemble(cfg)
     if args.step in ("all", "solve") and not solve(cfg)["converged"]:

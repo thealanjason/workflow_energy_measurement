@@ -26,7 +26,9 @@ done
 
 # Read and check the config with the Python script's own loader (in the CPU environment).
 device=$("$MICROMAMBA" run -n heat_cond-cpu python -c 'import sys, heat_conduction_2d as h
-print(h.load_config(sys.argv[1], {})["run"]["device"])' "$config")
+cfg = h.load_config(sys.argv[1], {})
+h.validate_plot_config(cfg)
+print(cfg["run"]["device"])' "$config")
 if [[ "$device" == cpu ]]; then kind=cpu; else kind=gpu; fi
 script=run_heat_$kind.sh
 
