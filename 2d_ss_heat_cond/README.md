@@ -127,10 +127,15 @@ A run is flagged as under-resolved (a warning, and `"under_resolved": true` in `
 
 | File | Purpose |
 |---|---|
-| `heat_conduction_2d.py` | The pipeline (assembly, solver, plot) |
+| `scripts/assemble.py` | Step 1, pre-processing: builds the linear system |
+| `scripts/solve.py` | Step 2, simulation: solves it on the GPU or CPU |
+| `scripts/postprocess.py` | Step 3, post-processing: plots the temperature |
+| `scripts/heat_conduction_2d.py` | Runs all three steps in one Python process, using the same code |
+| `scripts/common.py` | Shared by the steps: config loading and checks, command line, provenance |
 | `heat_cond-config.yaml` | All adjustable parameters |
-| `heat_cond-env-cpu.yaml` | micromamba/conda environment for the CPU |
-| `heat_cond-env-gpu.yaml` | the same plus CuPy, for an NVIDIA GPU |
+| `envs/heat_cond-env-cpu.yaml` | micromamba/conda environment for the CPU |
+| `envs/heat_cond-env-gpu.yaml` | the same plus CuPy, for an NVIDIA GPU |
+| `envs/heat_cond-env-assemble.yaml`, `envs/heat_cond-env-solve.yaml`, `envs/heat_cond-env-postprocess.yaml` | One environment per step, with only what that step needs (see [One environment per step](#one-environment-per-step)) |
 | `run_heat_cpu.sh`, `run_heat_gpu.sh` | Slurm job scripts for the CPU and the GPU (see [Running on a Slurm cluster](#running-on-a-slurm-cluster)) |
 | `submit.sh` | Optional: checks a run and submits the job script that matches the config's `device` |
 
@@ -139,7 +144,7 @@ A run is flagged as under-resolved (a warning, and `"under_resolved": true` in `
 Requires [micromamba](https://mamba.readthedocs.io/en/latest/installation/micromamba-installation.html). Works on macOS, Linux and Windows.
 
 ```bash
-micromamba create -f heat_cond-env-cpu.yaml
+micromamba create -f envs/heat_cond-env-cpu.yaml
 micromamba activate heat_cond-cpu
 ```
 
@@ -150,38 +155,58 @@ The dependency versions are deliberately not pinned, so the environment resolves
 The solver can run on an NVIDIA GPU through CuPy. On a Linux or Windows machine with an NVIDIA GPU, use the GPU environment instead (or in addition):
 
 ```bash
-micromamba create -f heat_cond-env-gpu.yaml
+micromamba create -f envs/heat_cond-env-gpu.yaml
 micromamba activate heat_cond-gpu
 ```
 
-It contains everything from the CPU environment plus CuPy, so it can also run CPU solves. Set `cuda-version` in `heat_cond-env-gpu.yaml` to match your machine: `nvidia-smi` shows the highest CUDA version the installed driver supports.
+It contains everything from the CPU environment plus CuPy, so it can also run CPU solves. Set `cuda-version` in `envs/heat_cond-env-gpu.yaml` to match your machine: `nvidia-smi` shows the highest CUDA version the installed driver supports.
 
 `device: cpu` (the default) always uses the CPU. To use a GPU, set `device: gpu` or `device: auto`. With `auto`, the solve falls back to the CPU with a warning when CuPy or a GPU is missing (for example on macOS). With `gpu`, the script stops with an error instead. The `device` field in `run_record.json` shows which device was actually used.
 
-## Usage
+### One environment per step
 
-Run the full pipeline with the parameters from `heat_cond-config.yaml`:
+The CPU and GPU environments above can run everything. To run the steps as separate processes, each can also have its own environment, as in a workflow that combines different software:
 
 ```bash
-python heat_conduction_2d.py
+micromamba create -f envs/heat_cond-env-assemble.yaml
+micromamba create -f envs/heat_cond-env-solve.yaml
+micromamba create -f envs/heat_cond-env-postprocess.yaml
+```
+
+| Environment | NumPy | SciPy | CuPy | Matplotlib |
+|---|:-:|:-:|:-:|:-:|
+| `heat_cond-assemble` | ✓ | ✓ | | |
+| `heat_cond-solve` | ✓ | ✓ | ✓ | |
+| `heat_cond-postprocess` | ✓ | | | ✓ |
+
+`heat_cond-solve` needs an NVIDIA GPU machine, with `cuda-version` set as described above. On other machines, run `solve.py` in `heat_cond-cpu`.
+
+## Usage
+
+Run all commands from this folder. Run the full pipeline with the parameters from `heat_cond-config.yaml`:
+
+```bash
+python scripts/heat_conduction_2d.py
 ```
 
 `n`, `seed`, `outdir` and `device` can be overridden for a single run, and another config file can be used:
 
 ```bash
-python heat_conduction_2d.py --n 128 --seed 3 --device cpu --outdir out_128
-python heat_conduction_2d.py --config my-config.yaml
+python scripts/heat_conduction_2d.py --n 128 --seed 3 --device cpu --outdir out_128
+python scripts/heat_conduction_2d.py --config my-config.yaml
 ```
 
-Each step can also be run as its own command, for example from a workflow manager. The steps pass data through the files in `outdir`:
+Each step is also its own script, for example for a workflow manager. The steps pass data through the files in `outdir`:
 
 ```bash
-python heat_conduction_2d.py assemble    --config heat_cond-config.yaml --outdir out
-python heat_conduction_2d.py solve       --config out/config.yaml --outdir out
-python heat_conduction_2d.py postprocess --config out/config.yaml --outdir out
+python scripts/assemble.py    --config heat_cond-config.yaml --outdir out
+python scripts/solve.py       --config out/config.yaml --outdir out
+python scripts/postprocess.py --config out/config.yaml --outdir out
 ```
 
-`solve` and `postprocess` need the `config.yaml` written by `assemble`, which includes any command-line overrides. `--n` and `--seed` can therefore only be set for `assemble`.
+To use the environment of each step without activating it, put `micromamba run -n heat_cond-<step>` in front, for example `micromamba run -n heat_cond-solve python scripts/solve.py ...`.
+
+`solve.py` and `postprocess.py` need the `config.yaml` written by `assemble.py`, which includes any command-line overrides. `--n` and `--seed` can therefore only be set for `assemble.py`.
 
 The pipeline runs three steps in sequence:
 
@@ -212,7 +237,7 @@ bash submit.sh ──> reads the config ──> sbatch run_heat_cpu.sh  (device:
                    checks it            sbatch run_heat_gpu.sh  (device: gpu or auto)
                                                 │
                                                 ▼  on a compute node
-                                        heat_conduction_2d.py ──> out_<jobid>/
+                                scripts/heat_conduction_2d.py ──> out_<jobid>/
 ```
 
 | Script | What it is | Partition (RWTH CLAIX) | Requests | Environment |
@@ -255,7 +280,7 @@ The device is set only in the config, so `--device` is not accepted. Relative pa
 ```bash
 sbatch --export=ALL run_heat_cpu.sh                       # CPU
 sbatch --export=ALL run_heat_gpu.sh                       # GPU
-sbatch --export=ALL run_heat_cpu.sh --n 128 --seed 3      # options after the script go to heat_conduction_2d.py
+sbatch --export=ALL run_heat_cpu.sh --n 128 --seed 3      # options after the script go to scripts/heat_conduction_2d.py
 sbatch --export=ALL --time=02:00:00 run_heat_cpu.sh       # options before the script go to sbatch
 ```
 
@@ -276,7 +301,7 @@ Each job writes its results to `out_<jobid>/` (an `--outdir` option overrides th
 
 Clean up from time to time, when no jobs are waiting: the config copies in `submitted/` are not deleted automatically.
 
-`heat_conduction_2d.py` and the environments are used when a job starts: don't change them while jobs are waiting, with either way of submitting.
+The Python scripts and the environments are used when a job starts: don't change them while jobs are waiting, with either way of submitting.
 
 ### CPU and GPU jobs
 

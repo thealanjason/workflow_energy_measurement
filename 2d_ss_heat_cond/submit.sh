@@ -24,10 +24,10 @@ for arg in "$@"; do
     prev="$arg"
 done
 
-# Read and check the config with the Python script's own loader (in the CPU environment).
-device=$("$MICROMAMBA" run -n heat_cond-cpu python -c 'import sys, heat_conduction_2d as h
-cfg = h.load_config(sys.argv[1], {})
-h.validate_plot_config(cfg)
+# Read and check the config with the pipeline's own loader (in the CPU environment).
+device=$(PYTHONPATH=scripts "$MICROMAMBA" run -n heat_cond-cpu python -c 'import sys, common, postprocess
+cfg = common.load_config(sys.argv[1], {})
+postprocess.validate_plot_config(cfg)
 print(cfg["run"]["device"])' "$config")
 if [[ "$device" == cpu ]]; then kind=cpu; else kind=gpu; fi
 script=run_heat_$kind.sh
@@ -35,7 +35,7 @@ script=run_heat_$kind.sh
 # The environment the job script uses (the name after `run -n` in it) must exist.
 env=$(sed -n 's/.* run -n \([^ ]*\) .*/\1/p' "$script")
 "$MICROMAMBA" run -n "$env" true 2>/dev/null || {
-    echo "ERROR: environment $env not found. Create it with 'micromamba create -f heat_cond-env-$kind.yaml'." >&2
+    echo "ERROR: environment $env not found. Create it with 'micromamba create -f envs/heat_cond-env-$kind.yaml'." >&2
     exit 1; }
 
 # Snapshot the config; the job reads this copy (a later --config overrides the earlier one).

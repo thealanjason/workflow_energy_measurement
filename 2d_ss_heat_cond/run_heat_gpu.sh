@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run heat_conduction_2d.py on one GPU as a Slurm job. Submit from this folder:
+# Run scripts/heat_conduction_2d.py on one GPU as a Slurm job. Submit from this folder:
 #
 #   sbatch run_heat_gpu.sh [options for heat_conduction_2d.py, e.g. --n 128 --seed 3]
 #
@@ -18,5 +18,5 @@
 set -euo pipefail
 export OMP_NUM_THREADS="$SLURM_CPUS_PER_TASK"   # one thread per allocated core
 
-"${MAMBA_EXE:-micromamba}" run -n heat_cond-gpu python -u heat_conduction_2d.py \
+"${MAMBA_EXE:-micromamba}" run -n heat_cond-gpu python -u scripts/heat_conduction_2d.py \
     --device gpu --outdir "out_$SLURM_JOB_ID" "$@"

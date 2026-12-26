@@ -1,4 +1,4 @@
-# Parameters for heat_conduction_2d.py
+# Parameters for the pipeline scripts in scripts/
 # The values below reproduce the reference problem specification.
 # n, seed, outdir and device can also be overridden on the command line.
 

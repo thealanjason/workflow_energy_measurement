@@ -1,0 +1,13 @@
+# Environment for solve.py (simulation, NVIDIA GPU; also runs device: cpu).
+# Linux or Windows with an NVIDIA GPU only; elsewhere, run solve.py in heat_cond-cpu.
+# Set cuda-version to at most the CUDA version that `nvidia-smi` shows on the GPU machine.
+name: heat_cond-solve
+channels:
+  - conda-forge
+dependencies:
+  - python
+  - numpy
+  - scipy
+  - pyyaml
+  - cupy
+  - cuda-version=12

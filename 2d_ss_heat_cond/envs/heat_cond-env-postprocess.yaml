@@ -1,0 +1,9 @@
+# Environment for postprocess.py (post-processing, CPU).
+name: heat_cond-postprocess
+channels:
+  - conda-forge
+dependencies:
+  - python
+  - numpy
+  - matplotlib
+  - pyyaml
